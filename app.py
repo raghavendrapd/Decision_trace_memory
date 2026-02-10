@@ -1,44 +1,61 @@
-from endee import Endee, Precision
-from endee.exceptions import NotFoundException
+import streamlit as st
+from recall_logic import recall_decisions
 
-client = Endee()
+st.set_page_config(page_title="Decision Trace Memory Engine", layout="wide")
 
-index_name = "decision_trace_memory"
+st.title("🧠 Decision Trace Memory Engine")
+st.caption("Experience-aware AI using vector memory (Endee)")
 
-# ---- CREATE INDEX IF IT DOESN'T EXIST ----
-try:
-    index = client.get_index(name=index_name)
-    print("✅ Index already exists")
-except NotFoundException:
-    print("⚠️ Index not found. Creating index...")
+st.divider()
 
-    client.create_index(
-        name=index_name,
-        dimension=384,
-        space_type="cosine",
-        precision=Precision.INT8D
-    )
+# -------- INPUT SECTION --------
+st.subheader("📝 New Decision")
 
-    index = client.get_index(name=index_name)
-    print("✅ Index created successfully")
-
-# ---- UPSERT SAMPLE VECTOR ----
-index.upsert([
-    {
-        "id": "trace_1",
-        "vector": [0.1] * 384,
-        "meta": {"decision": "Approve loan"}
-    }
-])
-
-print("✅ Vector inserted")
-
-# ---- QUERY ----
-results = index.query(
-    vector=[0.1] * 384,
-    top_k=3
+context = st.text_area(
+    "Decision Context",
+    placeholder="Describe the situation and constraints..."
 )
 
-print("🔍 Results:")
-for r in results:
-    print(r["id"], r["similarity"])
+decision = st.text_input(
+    "Decision Being Considered",
+    placeholder="What action are you considering?"
+)
+
+reasoning = st.text_area(
+    "Reasoning",
+    placeholder="Why are you considering this decision?"
+)
+
+if st.button("🔍 Recall Similar Past Decisions"):
+    if not context or not decision or not reasoning:
+        st.warning("Please fill in all fields.")
+    else:
+        with st.spinner("Searching decision memory..."):
+            recalled, recommendation = recall_decisions(
+                context, decision, reasoning
+            )
+
+        st.divider()
+        st.subheader("📚 Similar Past Decisions")
+
+        if not recalled:
+            st.info("No similar past decisions found.")
+        else:
+            for r in recalled:
+                with st.container():
+                    st.markdown(f"**Similarity:** {r['similarity']}")
+                    st.markdown(f"**Context:** {r['context']}")
+                    st.markdown(f"**Decision:** {r['decision']}")
+                    st.markdown(f"**Outcome:** {r['outcome']}")
+
+                    if r["outcome_type"] == "NEGATIVE":
+                        st.error("⚠️ Negative outcome observed")
+                    elif r["outcome_type"] == "POSITIVE":
+                        st.success("✅ Positive outcome observed")
+                    else:
+                        st.info("ℹ️ Outcome unclear")
+
+                    st.markdown("---")
+
+        st.subheader("📊 Final Recommendation")
+        st.write(recommendation)

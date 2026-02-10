@@ -92,3 +92,79 @@ elif confirmations > warnings:
     print("\n Recommendation: Past outcomes support this decision.")
 else:
     print("\n Recommendation: Insufficient or mixed historical evidence.")
+from sentence_transformers import SentenceTransformer
+from endee import Endee
+from endee.exceptions import NotFoundException
+
+# -------- INIT --------
+model = SentenceTransformer("all-MiniLM-L6-v2")
+client = Endee()
+
+INDEX_NAME = "decision_trace_memory"
+
+# -------- LOAD INDEX --------
+try:
+    index = client.get_index(name=INDEX_NAME)
+except NotFoundException:
+    raise RuntimeError("Index not found. Run ingest_decision.py first.")
+
+NEGATIVE_KEYWORDS = ["defaulted", "failed", "loss", "delay"]
+POSITIVE_KEYWORDS = ["repaid", "success", "avoided", "completed"]
+
+def classify_outcome(outcome: str) -> str:
+    text = outcome.lower()
+    if any(k in text for k in NEGATIVE_KEYWORDS):
+        return "NEGATIVE"
+    if any(k in text for k in POSITIVE_KEYWORDS):
+        return "POSITIVE"
+    return "UNKNOWN"
+
+def recall_decisions(context: str, decision: str, reasoning: str):
+    query_text = (
+        f"Context: {context}. "
+        f"Decision: {decision}. "
+        f"Reasoning: {reasoning}."
+    )
+
+    query_vector = model.encode(query_text).tolist()
+
+    results = index.query(
+        vector=query_vector,
+        top_k=5,
+        include_vectors=False
+    )
+
+    recalled = []
+    warnings = 0
+    confirmations = 0
+
+    for r in results:
+        if r["similarity"] < 0.2:
+            continue
+
+        meta = r.get("meta", {})
+        outcome = meta.get("outcome", "")
+        outcome_type = classify_outcome(outcome)
+
+        if outcome_type == "NEGATIVE":
+            warnings += 1
+        elif outcome_type == "POSITIVE":
+            confirmations += 1
+
+        recalled.append({
+            "similarity": round(r["similarity"], 3),
+            "context": meta.get("context", "N/A"),
+            "decision": meta.get("decision", "N/A"),
+            "reasoning": meta.get("reasoning", "N/A"),
+            "outcome": outcome,
+            "outcome_type": outcome_type
+        })
+
+    if warnings > confirmations:
+        recommendation = "🚨 Proceed with caution. Past outcomes suggest risk."
+    elif confirmations > warnings:
+        recommendation = "🟢 Past outcomes support this decision."
+    else:
+        recommendation = "🟡 Insufficient or mixed historical evidence."
+
+    return recalled, recommendation
